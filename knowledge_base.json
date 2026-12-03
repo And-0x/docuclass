@@ -1,0 +1,164 @@
+{
+  "version": "1.0",
+  "source": "Familias exploratorias de la selección académica de XFUND v1.0 (español); reglas sin validación institucional.",
+  "categories": [
+    {
+      "id": "inscripcion_matricula",
+      "name": "Solicitud de inscripción o matrícula",
+      "keywords": [
+        "inscripcion",
+        "inscripción",
+        "matricula",
+        "matrícula",
+        "matricular",
+        "admision",
+        "admisión",
+        "academia residencial"
+      ],
+      "weight": 1.0,
+      "source": "Selección académica de XFUND; familia exploratoria",
+      "validation": "Pendiente de validación institucional"
+    },
+    {
+      "id": "becas_ayudas",
+      "name": "Solicitud de beca o ayuda",
+      "keywords": [
+        "beca",
+        "becas",
+        "ayuda economica",
+        "ayuda económica",
+        "asistencia financiera",
+        "financial aid",
+        "scholarship",
+        "erasmus",
+        "stipendio",
+        "subsidio"
+      ],
+      "weight": 1.0,
+      "source": "Selección académica de XFUND; familia exploratoria",
+      "validation": "Pendiente de validación institucional"
+    },
+    {
+      "id": "certificados_titulos",
+      "name": "Solicitud de certificado o título",
+      "keywords": [
+        "solicitud de certificado",
+        "certificado de estudios",
+        "certificado de calificaciones",
+        "transcripcion",
+        "transcripción",
+        "records request",
+        "academic records",
+        "titulo",
+        "título",
+        "diploma"
+      ],
+      "weight": 1.0,
+      "source": "Selección académica de XFUND; familia exploratoria",
+      "validation": "Pendiente de validación institucional"
+    },
+    {
+      "id": "otros_tramites",
+      "name": "Otra solicitud o trámite académico",
+      "keywords": [
+        "solicitud",
+        "formulario",
+        "inhibicion",
+        "inhibición",
+        "elegibilidad",
+        "seguro facultativo",
+        "premios",
+        "jovenes investigadores",
+        "jóvenes investigadores",
+        "tramite",
+        "trámite"
+      ],
+      "weight": 0.55,
+      "source": "Selección académica de XFUND; familia exploratoria",
+      "validation": "Pendiente de validación institucional"
+    }
+  ],
+  "document_markers": [
+    "solicitud",
+    "solicita",
+    "formulario",
+    "application",
+    "request"
+  ],
+  "document_types": [
+    {
+      "id": "constancia",
+      "name": "Constancia",
+      "keywords": [
+        "se hace constar",
+        "por medio de la presente se hace constar",
+        "certificamos que",
+        "se certifica que",
+        "constancia de",
+        "se expide la presente",
+        "ha cursado",
+        "se encuentra inscrito"
+      ],
+      "source": "Taxonomía del diseño original; reglas iniciales",
+      "validation": "Pendiente de ejemplos institucionales"
+    },
+    {
+      "id": "comprobante",
+      "name": "Comprobante",
+      "keywords": [
+        "comprobante de pago",
+        "recibo de pago",
+        "pago recibido",
+        "total pagado",
+        "recibo oficial",
+        "payment receipt",
+        "proof of payment"
+      ],
+      "source": "Taxonomía del diseño original; reglas iniciales",
+      "validation": "Pendiente de ejemplos institucionales"
+    },
+    {
+      "id": "solicitud",
+      "name": "Solicitud",
+      "keywords": [
+        "solicitud",
+        "solicita",
+        "formulario",
+        "application",
+        "request"
+      ],
+      "source": "Taxonomía del diseño original y familias del inventario de documentos",
+      "validation": "Familias exploratorias; pendiente de validación institucional"
+    }
+  ],
+  "identifier_labels": [
+    "DNI",
+    "D.N.I.",
+    "D N I",
+    "NIE",
+    "NIF",
+    "cédula",
+    "cédula de identidad",
+    "carnet de identidad",
+    "ID",
+    "student ID",
+    "identificación",
+    "identidad",
+    "identificador",
+    "documento de identidad",
+    "número de documento",
+    "número de identificación",
+    "número de control",
+    "número de estudiante",
+    "código de estudiante",
+    "clave de identificación",
+    "código de identificación",
+    "pasaporte",
+    "passport",
+    "CURP",
+    "matrícula"
+  ],
+  "duplicate_threshold": 0.92,
+  "review_margin": 0.35,
+  "ocr_review_confidence": 45.0
+}

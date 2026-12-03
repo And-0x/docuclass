@@ -1,0 +1,11 @@
+﻿persona_id,nombre,codigo_estudiante,correo,programa,tipo_identificador,verificacion_institucional
+DEMO-P001,Alma Lucía Ríos Méndez,DMO-0001,alma.rios@alumno.iad.invalid,Licenciatura en Sistemas de Información,demo_id,No
+DEMO-P002,Bruno Esteban Cedeño Lara,DMO-0002,bruno.cedeno@alumno.iad.invalid,Ingeniería de Software,demo_id,No
+DEMO-P003,Camila Isabel Paredes Solís,DMO-0003,camila.paredes@alumno.iad.invalid,Licenciatura en Administración,demo_id,No
+DEMO-P004,Diego Andrés Valverde Cruz,DMO-0004,diego.valverde@alumno.iad.invalid,Licenciatura en Redes y Ciberseguridad,demo_id,No
+DEMO-P005,Elena Marisol Duarte Vega,DMO-0005,elena.duarte@alumno.iad.invalid,Técnico en Gestión Documental,demo_id,No
+DEMO-P006,Fabio Nicolás Salas Rentería,DMO-0006,fabio.salas@alumno.iad.invalid,Licenciatura en Sistemas de Información,demo_id,No
+DEMO-P007,Gabriela Sofía Torres Núñez,DMO-0007,gabriela.torres@alumno.iad.invalid,Ingeniería de Software,demo_id,No
+DEMO-P008,Hugo Daniel Castillo Mora,DMO-0008,hugo.castillo@alumno.iad.invalid,Licenciatura en Administración,demo_id,No
+DEMO-P009,Inés Valentina Méndez Rojas,DMO-0009,ines.mendez@alumno.iad.invalid,Licenciatura en Redes y Ciberseguridad,demo_id,No
+DEMO-P010,Javier Eduardo Ríos Campos,DMO-0010,javier.rios@alumno.iad.invalid,Técnico en Gestión Documental,demo_id,No
