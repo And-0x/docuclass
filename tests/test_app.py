@@ -1,6 +1,7 @@
 """Pruebas unitarias con registros sintéticos; no requieren datos personales."""
 
 import os
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -133,9 +134,82 @@ class DocuClassCoreTests(unittest.TestCase):
         self.assertEqual(result, (1.0, "idéntico"))
 
     def test_clasificacion_basada_en_reglas(self):
-        category, status, _trace = app.infer("Solicitud de beca", 90.0)
+        category, status, trace = app.infer("Solicitud de beca", 90.0)
         self.assertEqual(category, "Solicitud de beca o ayuda")
         self.assertEqual(status, "Propuesta; verificar")
+        self.assertTrue(any("ENCADENAMIENTO: TIPO → MARCADOR → CANDIDATAS → DECISIÓN" in item for item in trace))
+
+    def test_evidencia_posicional_conserva_caja_ocr(self):
+        found = app.field_evidence(
+            {"nombres_candidatos": ["Ana Pérez"], "apellidos_candidatos": [],
+             "identificadores_candidatos": ["AB-1234"], "fechas": []},
+            [{"page": 1, "text": "Nombre: Ana Pérez", "box": [10, 20, 150, 18], "confidence": 93.0},
+             {"page": 1, "text": "DNI: AB-1234", "box": [10, 45, 120, 18], "confidence": 91.0}],
+        )
+        self.assertEqual(found["nombres"][0]["box"], [10, 20, 150, 18])
+        self.assertEqual(found["identificadores"][0]["value"], "AB-1234")
+        longer_only = app.field_evidence(
+            {"identificadores_candidatos": ["AB-1234"]},
+            [{"page": 1, "text": "DNI: AB-12345", "box": [10, 45, 120, 18], "confidence": 91.0}],
+        )
+        self.assertNotIn("identificadores", longer_only)
+
+    def test_fallo_ocr_queda_en_historial_con_original(self):
+        source = app.ROOT / "malformado.png"
+        source.write_bytes(b"no es una imagen")
+        with patch("app.analyze_file", side_effect=RuntimeError("Imagen ilegible")):
+            result = app.process(source, source.name)
+        self.assertEqual(result["status"], "Error de lectura: revisión")
+        self.assertTrue(Path(result["source_path"]).is_file())
+        with closing(sqlite3.connect(app.DB)) as db:
+            row = db.execute("SELECT status,evidence_json,review_status FROM documents").fetchone()
+        self.assertEqual(row, ("Error de lectura: revisión", "{}", "Pendiente"))
+
+    def test_evidencia_ocr_se_guarda_con_el_resultado(self):
+        source = app.ROOT / "documento.png"
+        source.write_bytes(b"imagen de prueba")
+        line = {"page": 1, "text": "DNI: AB-1234", "box": [10, 45, 120, 18], "confidence": 91.0}
+        with patch("app.analyze_file", return_value=("Solicitud de beca\nDNI: AB-1234", 91.0, "Tesseract", [line])), \
+             patch("app.associate_person", return_value={"estado": "Sin coincidencia", "persona": None}):
+            result = app.process(source, source.name)
+        self.assertEqual(result["evidence"]["identificadores"][0]["box"], line["box"])
+        with closing(sqlite3.connect(app.DB)) as db:
+            stored = json.loads(db.execute("SELECT evidence_json FROM documents").fetchone()[0])
+        self.assertEqual(stored, result["evidence"])
+
+    def test_abrir_historial_no_reasocia_ni_mueve_aprobados(self):
+        app.init_db()
+        approved = app.APPROVED / "Persona Original" / "Solicitud"
+        approved.mkdir(parents=True)
+        document = approved / "ejemplo.png"
+        document.write_bytes(b"original")
+        association = {"estado": "Coincidencia en Base de datos maestra",
+                       "persona": {"nombre": "Persona Original", "persona_id": "uno"}}
+        with closing(sqlite3.connect(app.DB)) as db, db:
+            db.execute("""INSERT INTO documents
+                (filename,sha256,category,status,ocr_text,fields_json,trace_json,processed_at,
+                 association_status,association_json,review_status,approved_path)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                ("ejemplo.png", "hash", "Solicitud", "Propuesta; verificar", "Nombre: Persona Original",
+                 json.dumps({"nombres_candidatos": ["Persona Original"]}), "[]", "2026-01-01",
+                 association["estado"], json.dumps(association), "Confirmado", app.relative_project_path(str(document))))
+
+        class Table:
+            def get_children(self):
+                return ()
+            def delete(self, *items):
+                pass
+            def insert(self, *args, **kwargs):
+                return "item-1"
+
+        screen = object.__new__(app.DocuClassApp)
+        screen.table = Table()
+        screen.results = {}
+        with patch("app.associate_person", side_effect=AssertionError("historial recalculado")), \
+             patch("app.copy_approved", side_effect=AssertionError("archivo movido")):
+            app.DocuClassApp.load_history(screen)
+        self.assertTrue(document.is_file())
+        self.assertEqual(screen.results["item-1"]["association"], association)
 
     def test_ruta_relativa_portable(self):
         with tempfile.TemporaryDirectory(dir=app.ROOT) as folder:

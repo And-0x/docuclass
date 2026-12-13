@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 import app
-from evaluar import f1_metrics
+from evaluar import f1_metrics, prf
 
 ROOT = Path(__file__).resolve().parent
 DEMO = ROOT / "demo"
@@ -41,6 +41,7 @@ def evaluate(row, format_name):
         "categoria_ok": int(category == row["categoria_esperada"]), "estado": status,
         "nombre_ok": int(app.normalize(expected_name) in {app.normalize(n) for n in fields["nombres_candidatos"]}),
         "id_ok": int(set(fields["identificadores_candidatos"]) == ({expected_id} if expected_id else set())),
+        "id_esperado": expected_id, "ids_detectados": "|".join(fields["identificadores_candidatos"]),
         "persona_esperada": expected_person, "persona": actual_person,
         "asociacion_ok": int(correct_association), "asociacion": association["estado"],
         "confianza_ocr": round(confidence, 2) if confidence is not None else "",
@@ -66,10 +67,33 @@ def main():
     labels = [c["name"] for c in app.KB["categories"]]
     metrics = f1_metrics([r["categoria_esperada"] for r in rows], [r["categoria"] for r in rows], labels)
     print(f"Macro-F1: {metrics['macro_f1']:.3f}")
-    for a, b in [("INS-003", "QA-005"), ("INS-001", "INS-001"), ("INS-001", "BEC-001")]:
+    for label, values in metrics["por_clase"].items():
+        print(f"{label}: precisión={values['precision']:.3f}, recall={values['recall']:.3f}, F1={values['f1']:.3f}, n={values['support']}")
+    print("Matriz de confusión (filas=referencia, columnas=predicción):")
+    print("referencia\\predicción;" + ";".join(labels))
+    for label in labels:
+        print(label + ";" + ";".join(str(sum(r["categoria_esperada"] == label and r["categoria"] == prediction for r in rows)) for prediction in labels))
+    id_tp = id_fp = id_fn = 0
+    for row in rows:
+        expected = {row["id_esperado"]} if row["id_esperado"] else set()
+        predicted = set(filter(None, row["ids_detectados"].split("|")))
+        id_tp += len(expected & predicted)
+        id_fp += len(predicted - expected)
+        id_fn += len(expected - predicted)
+    id_metrics = prf(id_tp, id_fp, id_fn)
+    print(f"Identificadores: precisión={id_metrics['precision']:.3f}, recall={id_metrics['recall']:.3f}, F1={id_metrics['f1']:.3f} (datos sintéticos)")
+    pairs = [("INS-003", "QA-005", True), ("INS-001", "BEC-001", False)]
+    duplicate_results = []
+    for a, b, expected in pairs:
         ha, ta = documents[a]
         hb, tb = documents[b]
-        print(f"Duplicados {a} / {b}: {app.compare_duplicate(ha, ta, hb, tb)}")
+        detected = app.compare_duplicate(ha, ta, hb, tb)
+        duplicate_results.append((expected, detected is not None))
+        print(f"Duplicados {a} / {b}: {detected}")
+    duplicate_metrics = prf(sum(a and p for a, p in duplicate_results),
+                            sum(not a and p for a, p in duplicate_results),
+                            sum(a and not p for a, p in duplicate_results))
+    print(f"Duplicados: precisión={duplicate_metrics['precision']:.3f}, recall={duplicate_metrics['recall']:.3f}, F1={duplicate_metrics['f1']:.3f}, n={len(pairs)} pares sintéticos")
     if args.output:
         with args.output.open("w", newline="", encoding="utf-8-sig") as stream:
             writer = csv.DictWriter(stream, fieldnames=rows[0].keys())

@@ -64,7 +64,8 @@ def init_db() -> None:
             inference_ms REAL, total_ms REAL, review_status TEXT NOT NULL DEFAULT 'Pendiente',
             corrected_category TEXT, corrected_fields_json TEXT, review_note TEXT,
             duplicate_review_status TEXT NOT NULL DEFAULT 'No aplica', duplicate_json TEXT, kb_version TEXT,
-            rules_ms REAL, extraction_ms REAL, association_ms REAL, approved_path TEXT)""")
+            rules_ms REAL, extraction_ms REAL, association_ms REAL, approved_path TEXT,
+            evidence_json TEXT)""")
         present = {row[1] for row in db.execute("PRAGMA table_info(documents)")}
         additions = {
             "source_path": "TEXT", "document_type": "TEXT", "association_status": "TEXT",
@@ -72,14 +73,15 @@ def init_db() -> None:
             "review_status": "TEXT NOT NULL DEFAULT 'Pendiente'", "corrected_category": "TEXT",
             "corrected_fields_json": "TEXT", "review_note": "TEXT",
             "duplicate_review_status": "TEXT NOT NULL DEFAULT 'No aplica'", "duplicate_json": "TEXT", "kb_version": "TEXT",
-            "rules_ms": "REAL", "extraction_ms": "REAL", "association_ms": "REAL", "approved_path": "TEXT"
+            "rules_ms": "REAL", "extraction_ms": "REAL", "association_ms": "REAL", "approved_path": "TEXT",
+            "evidence_json": "TEXT"
         }
         for name, definition in additions.items():
             if name not in present:
                 db.execute(f"ALTER TABLE documents ADD COLUMN {name} {definition}")
 
 
-def tesseract_image(path: Path) -> tuple[str, float]:
+def tesseract_image(path: Path, with_lines: bool = False):
     configured = os.environ.get("TESSERACT_CMD")
     installed = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
     exe = configured if configured and Path(configured).exists() else (str(installed) if installed.exists() else shutil.which("tesseract"))
@@ -103,18 +105,36 @@ def tesseract_image(path: Path) -> tuple[str, float]:
         cols = row.split("\t", 11)
         if len(cols) == 12 and cols[0] == "5" and cols[11].strip():
             line_key = tuple(cols[1:5])
-            lines.setdefault(line_key, []).append(cols[11].strip())
+            line = lines.setdefault(line_key, {"words": [], "boxes": [], "scores": []})
+            line["words"].append(cols[11].strip())
+            try:
+                line["boxes"].append(tuple(int(cols[index]) for index in (6, 7, 8, 9)))
+            except ValueError:
+                pass
             try:
                 score = float(cols[10])
                 if score >= 0:
                     confidence.append(score)
+                    line["scores"].append(score)
             except ValueError:
                 pass
-    text = "\n".join(" ".join(words) for words in lines.values())
-    return text, (sum(confidence) / len(confidence) if confidence else 0.0)
+    details = []
+    for line in lines.values():
+        boxes = line["boxes"]
+        if not boxes:
+            continue
+        left, top = min(box[0] for box in boxes), min(box[1] for box in boxes)
+        right = max(box[0] + box[2] for box in boxes)
+        bottom = max(box[1] + box[3] for box in boxes)
+        details.append({"page": 1, "text": " ".join(line["words"]),
+                        "box": [left, top, right - left, bottom - top],
+                        "confidence": round(sum(line["scores"]) / len(line["scores"]), 1) if line["scores"] else None})
+    text = "\n".join(" ".join(line["words"]) for line in lines.values())
+    result = (text, (sum(confidence) / len(confidence) if confidence else 0.0))
+    return (*result, details) if with_lines else result
 
 
-def analyze_file(path: Path, filename: str, data: bytes | None = None) -> tuple[str, float | None, str]:
+def analyze_file(path: Path, filename: str, data: bytes | None = None, with_lines: bool = False):
     suffix = Path(filename).suffix.lower()
     if suffix == ".pdf":
         try:
@@ -123,7 +143,8 @@ def analyze_file(path: Path, filename: str, data: bytes | None = None) -> tuple[
             pages = PdfReader(source).pages
             text = "\n".join(page.extract_text() or "" for page in pages).strip()
             if text:
-                return text, None, "Texto PDF"
+                result = (text, None, "Texto PDF")
+                return (*result, []) if with_lines else result
         except ImportError:
             pass
         converter = shutil.which("pdftoppm")
@@ -138,19 +159,26 @@ def analyze_file(path: Path, filename: str, data: bytes | None = None) -> tuple[
             subprocess.run([converter, "-png", "-r", "220", str(pdf_path), str(prefix)],
                            capture_output=True, check=True)
             outputs = sorted(Path(tmp).glob("page-*.png"))
-            results = [tesseract_image(page) for page in outputs]
-        return "\n".join(x[0] for x in results), (sum(x[1] for x in results) / len(results) if results else 0.0), "Tesseract"
+            results = [tesseract_image(page, with_lines=True) for page in outputs]
+        details = [dict(line, page=page_number) for page_number, result in enumerate(results, 1) for line in result[2]]
+        result = ("\n".join(x[0] for x in results),
+                  (sum(x[1] for x in results) / len(results) if results else 0.0), "Tesseract")
+        return (*result, details) if with_lines else result
     if suffix not in IMAGE_EXTENSIONS:
         raise RuntimeError(f"Formato no compatible: {suffix or '(sin extensión)'}")
     if data is None:
-        return (*tesseract_image(path), "Tesseract")
+        text, confidence, details = tesseract_image(path, with_lines=True)
+        result = (text, confidence, "Tesseract")
+        return (*result, details) if with_lines else result
     temp_root = ROOT / "temp_ocr"
     temp_root.mkdir(exist_ok=True)
     with tempfile.NamedTemporaryFile(suffix=suffix, dir=temp_root, delete=False) as temp:
         temp.write(data)
         temp_path = Path(temp.name)
     try:
-        return (*tesseract_image(temp_path), "Tesseract")
+        text, confidence, details = tesseract_image(temp_path, with_lines=True)
+        result = (text, confidence, "Tesseract")
+        return (*result, details) if with_lines else result
     finally:
         temp_path.unlink(missing_ok=True)
 
@@ -331,6 +359,34 @@ def extract_fields(text: str) -> dict:
             "nombres_candidatos": names[:5], "apellidos_candidatos": surnames}
 
 
+def field_evidence(fields: dict, ocr_lines: list[dict]) -> dict:
+    """Conserva la línea y caja OCR que sustenta cada valor extraído, si existe."""
+    evidence = {}
+    for key, values in (("nombres", fields.get("nombres_candidatos", [])),
+                        ("apellidos", fields.get("apellidos_candidatos", [])),
+                        ("identificadores", fields.get("identificadores_candidatos", [])),
+                        ("fechas", fields.get("fechas", []))):
+        matches = []
+        for value in values:
+            for line in ocr_lines:
+                line_text = normalize(line["text"])
+                value_text = normalize(value)
+                if key == "identificadores":
+                    parts = re.findall(r"[a-z0-9]+", value_text)
+                    pattern = r"(?<![a-z0-9])" + r"[^a-z0-9]*".join(map(re.escape, parts)) + r"(?![a-z0-9])"
+                    found = bool(parts and re.search(pattern, line_text))
+                elif key in {"nombres", "apellidos"}:
+                    found = len(value_text.split()) >= 2 and set(value_text.split()) <= set(line_text.split())
+                else:
+                    found = value_text in line_text
+                if found:
+                    matches.append({"value": value, **line})
+                    break
+        if matches:
+            evidence[key] = matches
+    return evidence
+
+
 def detect_document_type(text: str) -> tuple[str | None, str, list[str]]:
     clean = normalize(text)
     matches = []
@@ -502,27 +558,63 @@ def archive_original(path: Path, filename: str, data: bytes | None, digest: str)
 
 
 def infer(text: str, confidence: float | None) -> tuple[str | None, str, list[str]]:
-    clean = normalize(text)
-    doc_type, type_status, type_trace = detect_document_type(text)
+    """Encadena hechos de OCR, tipo, marcador y candidatas hasta resolver una propuesta."""
+    facts = {"text": text, "clean": normalize(text), "confidence": confidence}
+    fired = []
+
+    def type_rule():
+        facts["doc_type"], facts["type_status"], facts["type_trace"] = detect_document_type(facts["text"])
+
+    def marker_rule():
+        facts["is_request"] = (facts["doc_type"] == "Solicitud" or
+                               any(normalize(marker) in facts["clean"] for marker in KB["document_markers"]))
+
+    def candidate_rule():
+        scores = []
+        for category in KB["categories"]:
+            hits = [word for word in category["keywords"] if normalize(word) in facts["clean"]]
+            score = len(hits) * category["weight"]
+            if score:
+                scores.append((score, category["name"], hits, category["id"]))
+        facts["scores"] = sorted(scores, reverse=True)
+
+    def decision_rule():
+        facts["decision"] = _decide_from_facts(facts, fired + ["DECISIÓN"])
+
+    rules = (
+        ("TIPO", {"text"}, type_rule),
+        ("MARCADOR", {"doc_type"}, marker_rule),
+        ("CANDIDATAS", {"clean"}, candidate_rule),
+        ("DECISIÓN", {"doc_type", "is_request", "scores"}, decision_rule),
+    )
+    while True:
+        activated = False
+        for rule_id, required, action in rules:
+            if rule_id not in fired and required <= facts.keys():
+                action()
+                fired.append(rule_id)
+                activated = True
+        if not activated:
+            break
+    return facts["decision"]
+
+
+def _decide_from_facts(facts: dict, fired: list[str]) -> tuple[str | None, str, list[str]]:
+    doc_type, type_status, type_trace = facts["doc_type"], facts["type_status"], facts["type_trace"]
+    is_request, scores = facts["is_request"], facts["scores"]
+    confidence = facts["confidence"]
+    chain = "ENCADENAMIENTO: " + " → ".join(fired) + "."
     if type_status == "Ambiguo: revisión humana":
-        return None, type_status, ["HECHOS: OCR produjo texto; normalización aplicada.", *type_trace]
+        return None, type_status, ["HECHOS: OCR produjo texto; normalización aplicada.", *type_trace, chain]
     if doc_type in {"Constancia", "Comprobante"}:
         if confidence is not None and confidence < KB["ocr_review_confidence"]:
-            return doc_type, "Revisión por baja confianza OCR", ["HECHOS: OCR produjo texto; normalización aplicada.", *type_trace,
+            return doc_type, "Revisión por baja confianza OCR", ["HECHOS: OCR produjo texto; normalización aplicada.", *type_trace, chain,
                 f"REGLA OCR-REVISION: confianza media {confidence:.1f}% por debajo de {KB['ocr_review_confidence']:.0f}%."]
-        return doc_type, type_status, ["HECHOS: OCR produjo texto; normalización aplicada.", *type_trace,
+        return doc_type, type_status, ["HECHOS: OCR produjo texto; normalización aplicada.", *type_trace, chain,
             f"REGLA TIPO-ACEPTAR: se propone {doc_type}; requiere revisión por falta de ejemplos institucionales validados."]
-    is_request = doc_type == "Solicitud" or any(normalize(marker) in clean for marker in KB["document_markers"])
-    scores = []
-    trace = ["HECHOS: OCR produjo texto; normalización de mayúsculas, tildes y espacios aplicada.", *type_trace]
+    trace = ["HECHOS: OCR produjo texto; normalización de mayúsculas, tildes y espacios aplicada.", *type_trace, chain]
     if is_request:
         trace.append("HECHO: se encontró un marcador de solicitud/formulario.")
-    for category in KB["categories"]:
-        hits = [word for word in category["keywords"] if normalize(word) in clean]
-        score = len(hits) * category["weight"]
-        if score:
-            scores.append((score, category["name"], hits, category["id"]))
-    scores.sort(reverse=True)
     if scores:
         categories_by_id = {item["id"]: item for item in KB["categories"]}
         trace.extend(f"REGLA {item[3]}: coincide con {', '.join(item[2])} (puntuación {item[0]:g}); fuente: {categories_by_id[item[3]].get('source', 'no especificada')}; validación: {categories_by_id[item[3]].get('validation', 'pendiente')}." for item in scores)
@@ -547,19 +639,28 @@ def process(path: Path, filename: str, data: bytes | None = None) -> dict:
     init_db()
     content = data if data is not None else path.read_bytes()
     content_hash = hashlib.sha256(content).hexdigest()
-    ocr_started = time.perf_counter()
-    text, confidence, engine = analyze_file(path, filename, data)
     source_path = archive_original(path, filename, content, content_hash)
+    ocr_started = time.perf_counter()
+    ocr_error = None
+    try:
+        text, confidence, engine, ocr_lines = analyze_file(path, filename, content, with_lines=True)
+    except Exception as exc:
+        ocr_error = f"{type(exc).__name__}: {exc}"
+        text, confidence, engine, ocr_lines = "", None, "Lectura fallida", []
     ocr_ms = (time.perf_counter() - ocr_started) * 1000
     inference_started = time.perf_counter()
-    category, status, trace = infer(text, confidence)
+    if ocr_error:
+        category, status, trace = None, "Error de lectura: revisión", [f"ERROR DE LECTURA: {ocr_error}"]
+    else:
+        category, status, trace = infer(text, confidence)
     rules_ms = (time.perf_counter() - inference_started) * 1000
     extraction_started = time.perf_counter()
     fields = extract_fields(text)
-    document_type, _, _ = detect_document_type(text)
+    document_type = detect_document_type(text)[0] if not ocr_error else None
+    evidence = field_evidence(fields, ocr_lines)
     extraction_ms = (time.perf_counter() - extraction_started) * 1000
     association_started = time.perf_counter()
-    association = associate_person(fields)
+    association = associate_person(fields) if not ocr_error else {"estado": "No evaluada: error de lectura", "persona": None}
     association_ms = (time.perf_counter() - association_started) * 1000
     inference_ms = rules_ms + extraction_ms + association_ms
     trace.insert(0, f"PROCESAMIENTO: {engine}; OCR {ocr_ms:.0f} ms; reglas y extracción {inference_ms:.1f} ms; total {time.perf_counter() - started:.2f} s.")
@@ -593,18 +694,20 @@ def process(path: Path, filename: str, data: bytes | None = None) -> dict:
             trace.append(f"REGLA DUPLICADO: {duplicate[2]} frente a {duplicate[0]} (similitud {duplicate[1]:.3f}); no se elimina ningún archivo.")
         cursor = db.execute("""INSERT INTO documents
             (filename,sha256,category,status,ocr_text,ocr_confidence,fields_json,trace_json,processed_at,
-             source_path,document_type,association_status,association_json,ocr_ms,inference_ms,total_ms,review_status,duplicate_review_status,duplicate_json,kb_version,rules_ms,extraction_ms,association_ms)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+             source_path,document_type,association_status,association_json,ocr_ms,inference_ms,total_ms,review_status,duplicate_review_status,duplicate_json,kb_version,rules_ms,extraction_ms,association_ms,evidence_json)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (filename, content_hash, category, status, text, confidence,
              json.dumps(fields, ensure_ascii=False), json.dumps(trace, ensure_ascii=False), datetime.now().isoformat(timespec="seconds"),
              relative_project_path(source_path), document_type, association["estado"], json.dumps(association, ensure_ascii=False),
              ocr_ms, inference_ms, (time.perf_counter() - started) * 1000, "Pendiente",
              "Pendiente" if duplicate else "No aplica", json.dumps(duplicate, ensure_ascii=False) if duplicate else None,
-             KB.get("version", "sin versión"), rules_ms, extraction_ms, association_ms))
+             KB.get("version", "sin versión"), rules_ms, extraction_ms, association_ms,
+             json.dumps(evidence, ensure_ascii=False)))
         document_id = cursor.lastrowid
     return {"id": document_id, "filename": filename, "category": category or "Sin clasificar", "document_type": document_type,
             "status": status, "confidence": confidence, "text": text, "fields": fields, "trace": trace,
             "duplicate": duplicate, "association": association, "source_path": source_path,
+            "evidence": evidence, "error": ocr_error,
             "review_status": "Pendiente", "duplicate_review_status": "Pendiente" if duplicate else "No aplica",
             "ocr_ms": ocr_ms, "inference_ms": inference_ms, "rules_ms": rules_ms,
             "extraction_ms": extraction_ms, "association_ms": association_ms}
@@ -699,7 +802,10 @@ class DocuClassApp(tk.Tk):
                 self.results[iid] = result
                 del self.pending[iid]
                 self.update_row(iid, result)
-                done += 1
+                if result.get("error"):
+                    errors.append(f"{source.name}: {result['error']}")
+                else:
+                    done += 1
             except Exception as exc:
                 errors.append(f"{source.name}: {exc}")
                 self.table.set(iid, "estado", "Error al analizar")
@@ -726,8 +832,18 @@ class DocuClassApp(tk.Tk):
         if not item:
             messagebox.showinfo("Revisión", "Selecciona un documento primero.")
             return
+        if item.get("error"):
+            messagebox.showwarning("Lectura pendiente", "El documento no se pudo leer. Revisa el original antes de confirmar una clasificación.")
+            return
+        if item.get("review_status") == "Confirmado":
+            messagebox.showinfo("Revisión", "Este documento ya está confirmado.")
+            return
         fields = item.get("corrected_fields") or item["fields"]
-        person, match_reason = approved_person(fields)
+        association = associate_person(fields)
+        person = association.get("persona")
+        match_reason = association.get("fundamento", association["estado"])
+        if association != item["association"]:
+            item["trace"].append(f"REVISIÓN DE ASOCIACIÓN AL CONFIRMAR: {association['estado']}.")
         approved_path = item.get("approved_path")
         if person:
             try:
@@ -736,9 +852,13 @@ class DocuClassApp(tk.Tk):
                 messagebox.showerror("No se pudo archivar el aprobado", str(exc))
                 return
         with closing(sqlite3.connect(DB)) as db, db:
-            db.execute("UPDATE documents SET review_status='Confirmado', review_note=?, approved_path=? WHERE id=?",
+            db.execute("""UPDATE documents SET review_status='Confirmado', review_note=?, approved_path=?,
+                       association_status=?, association_json=?, trace_json=? WHERE id=?""",
                        ("Propuesta confirmada por el operador. " + match_reason,
-                        relative_project_path(approved_path) if approved_path else None, item["id"]))
+                        relative_project_path(approved_path) if approved_path else None,
+                        association["estado"], json.dumps(association, ensure_ascii=False),
+                        json.dumps(item["trace"], ensure_ascii=False), item["id"]))
+        item["association"] = association
         item["review_status"] = "Confirmado"
         item["review_note"] = "Propuesta confirmada por el operador. " + match_reason
         item["approved_path"] = approved_path
@@ -908,6 +1028,9 @@ class DocuClassApp(tk.Tk):
             self.action_buttons[3].configure(state="disabled")
         if item and (not item.get("source_path") or not Path(item["source_path"]).exists()):
             self.action_buttons[4].configure(state="disabled")
+        if item and item.get("error"):
+            for button in self.action_buttons[:4]:
+                button.configure(state="disabled")
         if selected_id in self.pending:
             self.detail.delete("1.0", "end")
             self.detail.insert("1.0", f"Archivo: {self.pending[selected_id].name}\nEstado: pendiente de análisis. Pulsa «Analizar pendientes» para obtener el resultado.")
@@ -938,6 +1061,11 @@ class DocuClassApp(tk.Tk):
             parts.append(f"Clasificación revisada: {item['corrected_category']}")
         parts.extend(["", "Por qué y cómo se obtuvo este resultado:"])
         parts.extend("• " + line for line in item["trace"])
+        if item.get("evidence"):
+            parts.extend(["", "Evidencia posicional OCR (x, y, ancho, alto en píxeles):"])
+            for field, matches in item["evidence"].items():
+                for match in matches:
+                    parts.append(f"• {field}: {match['value']} — página {match['page']}, caja {match['box']}; línea: {match['text']}")
         parts.extend(["", "Texto OCR:", item["text"][:12000]])
         self.detail.delete("1.0", "end")
         self.detail.insert("1.0", "\n".join(parts))
@@ -948,12 +1076,12 @@ class DocuClassApp(tk.Tk):
         with closing(sqlite3.connect(DB)) as db, db:
             rows = db.execute("""SELECT id,filename,category,status,ocr_text,ocr_confidence,fields_json,trace_json,
                 source_path,document_type,association_status,association_json,review_status,corrected_category,
-                corrected_fields_json,duplicate_review_status,duplicate_json,kb_version,approved_path
+                corrected_fields_json,duplicate_review_status,duplicate_json,kb_version,approved_path,evidence_json
                 FROM documents ORDER BY id DESC LIMIT 500""").fetchall()
         for row in rows:
             (document_id, filename, category, status, text, confidence, fields_json, trace_json,
              source_path, document_type, association_status, association_json, review_status,
-             corrected_category, corrected_fields_json, duplicate_review_status, duplicate_json, kb_version, approved_path) = row
+             corrected_category, corrected_fields_json, duplicate_review_status, duplicate_json, kb_version, approved_path, evidence_json) = row
             source_path = project_path(source_path)
             approved_path = project_path(approved_path)
             try:
@@ -967,57 +1095,20 @@ class DocuClassApp(tk.Tk):
                 trace = json.loads(trace_json or "[]")
                 corrected_fields = json.loads(corrected_fields_json) if corrected_fields_json else None
                 association = json.loads(association_json) if association_json else {"estado": association_status or "No evaluada", "persona": None}
+                evidence = json.loads(evidence_json) if evidence_json else {}
             except json.JSONDecodeError:
                 fields, trace, corrected_fields = {}, [], None
                 association = {"estado": association_status or "No evaluada", "persona": None}
-            if "apellidos_candidatos" not in fields or not fields.get("nombres_candidatos"):
-                refreshed = extract_fields(text or "")
-                fields["nombres_candidatos"] = refreshed["nombres_candidatos"]
-                fields["apellidos_candidatos"] = refreshed["apellidos_candidatos"]
-                if corrected_fields is not None:
-                    corrected_fields["nombres_candidatos"] = fields["nombres_candidatos"]
-                    corrected_fields["apellidos_candidatos"] = fields["apellidos_candidatos"]
-                trace = [line for line in trace if not line.startswith(("EXTRACCIÓN NOMBRE:", "EXTRACCIÓN APELLIDOS:"))]
-                if fields["nombres_candidatos"]:
-                    trace.append("EXTRACCIÓN NOMBRE: candidato junto a una etiqueta de nombre: " + ", ".join(fields["nombres_candidatos"]))
-                else:
-                    trace.append("EXTRACCIÓN NOMBRE: no se encontró un nombre con etiqueta y valor legibles.")
-                if fields["apellidos_candidatos"]:
-                    trace.append("EXTRACCIÓN APELLIDOS: " + ", ".join(fields["apellidos_candidatos"]))
-                with closing(sqlite3.connect(DB)) as db, db:
-                    db.execute("UPDATE documents SET fields_json=?, corrected_fields_json=?, trace_json=? WHERE id=?",
-                               (json.dumps(fields, ensure_ascii=False),
-                                json.dumps(corrected_fields, ensure_ascii=False) if corrected_fields is not None else None,
-                                json.dumps(trace, ensure_ascii=False), document_id))
-            current_association = associate_person(corrected_fields or fields)
-            if current_association != association:
-                association = current_association
-                trace = [line for line in trace if not line.startswith(("REGLA ASOCIACIÓN:", "EVIDENCIA DE ASOCIACIÓN:", "REVISIÓN DE ASOCIACIÓN:"))]
-                trace.append(f"REVISIÓN DE ASOCIACIÓN: {association['estado']}.")
-                if association.get("persona"):
-                    trace.append(f"EVIDENCIA DE ASOCIACIÓN: {association['fundamento']} con {association['persona']['nombre']}; Base de datos maestra de prueba, sin verificación institucional.")
-                with closing(sqlite3.connect(DB)) as db, db:
-                    db.execute("UPDATE documents SET association_status=?,association_json=?,trace_json=? WHERE id=?",
-                               (association["estado"], json.dumps(association, ensure_ascii=False), json.dumps(trace, ensure_ascii=False), document_id))
+                evidence = {}
             result = {"id": document_id, "filename": filename, "display_name": filename,
                       "category": category or "Sin clasificar", "document_type": document_type,
                       "status": status or "Revisión", "confidence": confidence, "text": text or "",
                       "fields": fields, "trace": trace, "duplicate": duplicate, "association": association,
+                      "evidence": evidence, "error": status if (status or "").startswith("Error de lectura") else None,
                       "source_path": source_path, "review_status": review_status or "Pendiente",
                       "corrected_category": corrected_category, "corrected_fields": corrected_fields,
                       "duplicate_review_status": duplicate_review_status or "No aplica", "kb_version": kb_version,
                       "approved_path": approved_path}
-            if approved_path and Path(approved_path).is_file():
-                person, _ = approved_person(corrected_fields or fields)
-                if person:
-                    try:
-                        moved_path = copy_approved(result, person)
-                        if moved_path != approved_path:
-                            result["approved_path"] = moved_path
-                            with closing(sqlite3.connect(DB)) as db, db:
-                                db.execute("UPDATE documents SET approved_path=? WHERE id=?", (relative_project_path(moved_path), document_id))
-                    except (OSError, ValueError):
-                        pass
             duplicate_label = (f"{duplicate[2]} ({duplicate[1]:.2f}) / {result['duplicate_review_status']}"
                                if duplicate else "Sin alerta")
             iid = self.table.insert("", "end", values=(filename, document_type or "Sin identificar",
