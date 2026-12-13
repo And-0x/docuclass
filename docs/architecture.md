@@ -1,6 +1,6 @@
 # Arquitectura
 
-El programa se mantiene en `app.py`, con funciones separadas para cada etapa y una clase Tkinter que coordina las operaciones. Las reglas están fuera del código, en `knowledge_base.json`.
+`app.py` reúne la lectura, extracción, clasificación y revisión. Las palabras clave y sus pesos están en `knowledge_base.json`.
 
 ```mermaid
 flowchart TD
@@ -27,8 +27,8 @@ flowchart TD
 | `process`, `init_db`, `archive_original` | Coordinar análisis y guardar resultados. |
 | `DocuClassApp` | Presentar resultados y gestionar revisión, corrección y archivo. |
 
-La especificación académica utilizó CommonKADS para separar conocimiento, hechos, inferencia y explicación. `infer` mantiene una memoria de hechos y activa reglas de tipo, marcador y candidatas hasta que no se derivan más hechos; luego resuelve la propuesta con puntuaciones y margen de conflicto. La traza muestra el orden de activación. Es un motor limitado a estas reglas, no un lenguaje de reglas general.
+El diseño del Hito 2 separa hechos, conocimiento, inferencia y explicación siguiendo CommonKADS. En el código, `infer` parte del texto reconocido y activa cuatro pasos: tipo documental, marcador de solicitud, categorías candidatas y decisión. La decisión usa los pesos y el margen de conflicto del catálogo. La traza permite ver el orden y los términos encontrados. Este motor resuelve las reglas de DocuClass; no pretende ejecutar cualquier conjunto de reglas.
 
-Las imágenes procesadas por Tesseract conservan la caja de la línea OCR que contiene un nombre, apellido, identificador o fecha detectados. Las coordenadas son píxeles de la imagen analizada, con número de página para PDF escaneados. Cuando no se puede ubicar el valor en una línea o el PDF contiene texto extraíble sin OCR, la evidencia posicional queda vacía. La interfaz sigue siendo Tkinter, según el alcance acordado.
+Tesseract devuelve una caja para cada línea reconocida. Si un campo extraído aparece en una de ellas, DocuClass guarda esa caja y la muestra en píxeles; en un PDF escaneado también guarda la página. Los PDF con texto seleccionable no pasan por Tesseract, así que no tienen esas coordenadas. La interfaz es Tkinter.
 
-El historial se lee sin recalcular asociaciones ni mover documentos aprobados. Los errores esperados de lectura se archivan con el original y quedan pendientes de revisión. La base incluida es de demostración y no verifica expedientes institucionales.
+Abrir el historial no recalcula asociaciones ni mueve archivos. Si falla la lectura, se guardan el original y el mensaje de error. La base incluida sirve para la demostración; no contiene expedientes institucionales.

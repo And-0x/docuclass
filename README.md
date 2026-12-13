@@ -1,19 +1,21 @@
 # DocuClass
 
-Aplicación de escritorio para clasificar y organizar documentos académicos. Extrae texto de imágenes y PDF, identifica campos mediante expresiones regulares y propone una categoría y una asociación con los registros de una base SQLite. El usuario puede revisar los resultados antes de archivarlos.
+DocuClass ayuda a ordenar documentos académicos. Lee imágenes y PDF, busca nombres e identificadores y propone una clasificación. Una persona revisa cada resultado antes de confirmarlo.
 
-El proyecto surgió en la asignatura de Ingeniería de Sistemas Inteligentes de la Universidad Tecnológica de Panamá. Se desarrolló en Python, con un enfoque de procesamiento de lenguaje natural basado en reglas y una interfaz Tkinter.
+Es un proyecto de Ingeniería de Sistemas Inteligentes de la Universidad Tecnológica de Panamá. Está hecho en Python con una interfaz Tkinter.
 
 ## Funciones
 
 - Carga individual o por lote de archivos PDF, JPG, JPEG y PNG.
 - OCR en español e inglés con Tesseract y lectura directa de PDF con texto mediante pypdf.
 - Extracción de nombres, identificadores y fechas.
-- Clasificación por reglas almacenadas en `knowledge_base.json`.
+- Clasificación mediante reglas de `knowledge_base.json`. La vista de detalle muestra qué reglas se activaron.
 - Asociación por identificador o nombre con la base de referencia.
 - Detección de duplicados mediante SHA-256 y similitud textual.
-- Historial, trazas, revisión y corrección manual de resultados.
+- Historial y corrección manual de categorías e identificadores.
 - Archivo de documentos confirmados por persona y categoría.
+- Conservación del original y del error cuando no se puede leer un archivo.
+- Ubicación de campos en la imagen cuando Tesseract encuentra una línea que los contiene.
 
 ## Instalación en Windows
 
@@ -27,7 +29,7 @@ Requisitos: Python 3.10 o superior con Tkinter, Tesseract OCR 4 o 5 y conexión 
 .\iniciar_docuclass.bat
 ```
 
-El iniciador crea `.venv`, instala pypdf y comprueba los idiomas de Tesseract. Si faltan, descarga `spa` y `eng` desde el repositorio oficial de modelos `tessdata_fast` a una carpeta local `tessdata`, sin modificar `Program Files`. Si falla la descarga, consulta la [documentación de Tesseract](https://tesseract-ocr.github.io/tessdoc/Data-Files) para instalarlos manualmente. Para PDF escaneados, instala Poppler y agrega el directorio que contiene `pdftoppm.exe` al PATH.
+El iniciador crea `.venv`, instala pypdf y comprueba los idiomas de Tesseract. Si faltan, descarga `spa` y `eng` en `tessdata/`. Si la descarga falla, instálalos siguiendo la [guía de Tesseract](https://tesseract-ocr.github.io/tessdoc/Data-Files). Para leer PDF escaneados también necesitas Poppler y `pdftoppm.exe` en el PATH.
 
 Para iniciar manualmente, si Tesseract y sus idiomas ya están disponibles:
 
@@ -41,14 +43,14 @@ En Linux o macOS instala Python con Tkinter y Tesseract por los medios de tu sis
 
 ## Probar la aplicación
 
-La base de demostración se carga automáticamente. Hay 25 documentos ficticios en `demo/`, cada uno en PNG y PDF. No hace falta editar el código ni descargar XFUND.
+La aplicación carga una base ficticia al abrirse. En `demo/` hay 25 documentos de prueba, cada uno en PNG y PDF.
 
 1. Pulsa **Agregar documentos** y selecciona un PDF de `demo/documentos_pdf_texto/01_inscripcion_matricula/`.
-2. Pulsa **Analizar pendientes** y selecciona el resultado para consultar el texto, los campos y las reglas aplicadas.
+2. Pulsa **Analizar pendientes**. Selecciona el resultado para ver el texto, los campos, las reglas y, si el OCR las obtuvo, las coordenadas de los campos.
 3. Confirma una propuesta con asociación válida para comprobar que se crea una copia en `Aprobados/`.
 4. Vuelve a cargar el mismo archivo para probar un duplicado exacto. También puedes comparar `INS-003` con `QA-005` para probar documentos similares.
 
-Los PNG permiten comprobar el OCR. Los PDF tienen una capa de texto sintética y no necesitan Poppler. No cargues ambos formatos del mismo documento si quieres evaluar cada vía por separado.
+Los PNG prueban la ruta OCR. Los PDF de la demo tienen texto seleccionable y no necesitan Poppler.
 
 ## Pruebas y evaluación
 
@@ -58,7 +60,7 @@ Los PNG permiten comprobar el OCR. Los PDF tienen una capa de texto sintética y
 .\.venv\Scripts\python.exe evaluar_demo.py --format png
 ```
 
-`evaluar_demo.py` compara los resultados con `demo/manifest.csv`. El script original `evaluar.py` se conserva para evaluar la selección histórica de XFUND con una base autorizada. Los detalles están en [evaluación](docs/evaluation.md).
+`evaluar_demo.py` compara las predicciones con `demo/manifest.csv`. Muestra exactitud, precisión, recall, F1 y matriz de confusión. `evaluar.py` sirve para repetir la prueba con el conjunto privado original, si tienes acceso autorizado. Consulta [evaluación](docs/evaluation.md) para interpretar los resultados.
 
 ## Estructura
 
@@ -80,11 +82,11 @@ docuclass/
 
 ## Datos y alcance
 
-Durante el desarrollo se utilizó una selección exploratoria de 34 formularios de [XFUND](https://github.com/doc-analysis/XFUND) en español. La distribución pública no contiene esos formularios, anotaciones ni la base maestra original. En su lugar, incluye diez registros y 25 documentos sintéticos marcados como material ficticio. No representan expedientes ni identidades verificadas.
+El desarrollo utilizó 34 formularios en español de [XFUND](https://github.com/doc-analysis/XFUND). Esos formularios y la base usada con ellos no están en este repositorio. La versión pública trae diez personas y 25 documentos ficticios para probar el programa.
 
-El historial (`docuclass.sqlite3`), los originales y las copias aprobadas se crean localmente. No deben publicarse. Consulta [datos y privacidad](docs/data-and-privacy.md) antes de usar otra base de referencia.
+El historial se guarda en `docuclass.sqlite3`; los archivos quedan en `documentos_originales/` y `Aprobados/`. Son datos locales y están excluidos de Git. Para conectar otra base, consulta [datos y privacidad](docs/data-and-privacy.md).
 
-El clasificador trabaja con reglas exploratorias, no con un modelo entrenado de clasificación. Sus propuestas requieren revisión; no es un sistema de autenticación documental. El diseño y las referencias están en [arquitectura](docs/architecture.md) y [fundamentos](docs/research-background.md).
+Las reglas aún son exploratorias. En las ocho imágenes de validación del conjunto original, la clasificación acertó cuatro. Los 25 aciertos de la demo sintética no sustituyen esa prueba. DocuClass no verifica la identidad de una persona ni la validez oficial de un documento. Ver [evaluación](docs/evaluation.md), [arquitectura](docs/architecture.md) y [fuentes](docs/research-background.md).
 
 ## Autores
 
