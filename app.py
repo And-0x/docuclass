@@ -18,6 +18,8 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+from ui_theme import COLORS, apply_theme, row_tags
+
 
 ROOT = Path(__file__).resolve().parent
 KB = json.loads((ROOT / "knowledge_base.json").read_text(encoding="utf-8"))
@@ -718,51 +720,98 @@ class DocuClassApp(tk.Tk):
         super().__init__()
         self.title("DocuClass | Documentos académicos")
         self.geometry("1200x780")
-        ttk.Label(self, text="Documentos académicos",
-                  font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=12, pady=(12, 2))
-        ttk.Label(self, text="1. Agrega documentos  →  2. Analiza  →  3. Revisa las propuestas",
-                  wraplength=940).pack(anchor="w", padx=12, pady=(0, 10))
-        bar = ttk.Frame(self)
-        bar.pack(fill="x", padx=12, pady=4)
+        family = apply_theme(self)
+        self.minsize(960, 680)
+        header = ttk.Frame(self, padding=(24, 14, 24, 10))
+        header.pack(fill="x")
+        heading = ttk.Frame(header)
+        heading.pack(fill="x", pady=(0, 8))
+        ttk.Label(heading, text="DocuClass", style="Title.TLabel").pack(side="left")
+        ttk.Label(heading, text="Documentos académicos  /  Clasificación y revisión",
+                  style="Muted.TLabel").pack(side="left", padx=20)
+        bar = ttk.Frame(header)
+        bar.pack(fill="x")
         ttk.Button(bar, text="Agregar documentos…", command=self.load).pack(side="left")
-        self.analyze_button = ttk.Button(bar, text="Analizar pendientes", command=self.analyze, state="disabled")
+        self.analyze_button = ttk.Button(bar, text="Analizar pendientes", command=self.analyze,
+                                        style="Primary.TButton", state="disabled")
         self.analyze_button.pack(side="left", padx=8)
-        ttk.Button(bar, text="Eliminar historial y base local…", command=self.clear_history).pack(side="right")
+        ttk.Button(bar, text="Eliminar historial y base local…", command=self.clear_history,
+                   style="Danger.TButton").pack(side="right")
+        ttk.Label(header, text="1. Agrega documentos   →   2. Analiza   →   3. Revisa las propuestas",
+                  style="Muted.TLabel").pack(anchor="w", pady=(8, 0))
         records, master_error = master_records()
         master_status = (f"Base de datos maestra: {len(records)} candidatos (no institucional)" if records else
                          "Base de datos maestra no disponible" if master_error else "Sin candidatos asociables")
         self.msg = tk.StringVar(value=master_status)
-        ttk.Label(bar, textvariable=self.msg).pack(side="left", padx=8)
-        actions = ttk.Frame(self)
-        actions.pack(fill="x", padx=12, pady=4)
+        status = ttk.Label(self, textvariable=self.msg, style="Muted.TLabel", padding=(24, 10))
+        status.pack(side="bottom", fill="x")
+        status.bind("<Configure>", lambda event: status.configure(wraplength=max(1, event.width - 48)))
+        panes = ttk.Panedwindow(self, orient="vertical")
+        panes.pack(fill="both", expand=True, padx=24)
+        documents = ttk.Frame(panes, style="Panel.TFrame", padding=14)
+        panes.add(documents, weight=3)
+        ttk.Label(documents, text="Documentos", style="Section.TLabel").pack(anchor="w", pady=(0, 10))
+        actions = ttk.Frame(documents, style="Panel.TFrame")
+        actions.pack(fill="x", pady=(0, 12))
         self.action_buttons = []
         for title, handler in [("Confirmar propuesta", self.confirm_result), ("Corregir categoría", self.correct_category),
                                ("Corregir identificador", self.correct_identifier), ("Revisar duplicado", self.review_duplicate),
                                ("Abrir original", self.open_original)]:
-            button = ttk.Button(actions, text=title, command=handler, state="disabled")
+            button = ttk.Button(actions, text=title, command=handler, state="disabled",
+                                style="Success.TButton" if handler == self.confirm_result else "TButton")
             button.pack(side="left", padx=(0, 6))
             self.action_buttons.append(button)
         columns = ("archivo", "tipo", "familia", "estado", "asociacion", "revision", "ocr", "duplicado")
-        table_frame = ttk.Frame(self)
-        table_frame.pack(fill="both", expand=False, padx=12, pady=5)
-        self.table = ttk.Treeview(table_frame, columns=columns, show="headings", height=13)
-        for col, label, width in [("archivo", "Archivo", 260), ("tipo", "Tipo", 100),
-                                  ("familia", "Clasificación", 185), ("estado", "Estado", 135),
-                                  ("asociacion", "Asociación", 135), ("revision", "Revisión", 85),
-                                  ("ocr", "OCR", 90), ("duplicado", "Duplicado", 100)]:
+        table_frame = ttk.Frame(documents, style="Panel.TFrame")
+        table_frame.pack(fill="both", expand=True)
+        table_frame.rowconfigure(0, weight=1)
+        table_frame.columnconfigure(0, weight=1)
+        self.table = ttk.Treeview(table_frame, columns=columns, show="headings", height=6)
+        for col, label, width in [("archivo", "Archivo", 260), ("tipo", "Tipo", 110),
+                                  ("familia", "Clasificación", 210), ("estado", "Estado", 200),
+                                  ("asociacion", "Asociación", 260), ("revision", "Revisión", 110),
+                                  ("ocr", "OCR", 120), ("duplicado", "Duplicado", 210)]:
             self.table.heading(col, text=label)
-            self.table.column(col, width=width, anchor="w")
-        self.table.pack(side="left", fill="both", expand=True)
+            self.table.column(col, width=width, minwidth=90, stretch=False, anchor="w")
+        self.table.grid(row=0, column=0, sticky="nsew")
         scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
-        scrollbar.pack(side="right", fill="y")
-        self.table.configure(yscrollcommand=scrollbar.set)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        horizontal = ttk.Scrollbar(table_frame, orient="horizontal", command=self.table.xview)
+        horizontal.grid(row=1, column=0, sticky="ew")
+        self.table.configure(yscrollcommand=scrollbar.set, xscrollcommand=horizontal.set)
+        self.table.tag_configure("even", background=COLORS["surface"])
+        self.table.tag_configure("odd", background=COLORS["panel"])
+        for state in ("success", "warning", "error"):
+            self.table.tag_configure(state, foreground=COLORS[state])
         self.table.bind("<<TreeviewSelect>>", self.show_selected)
-        ttk.Label(self, text="Detalle, evidencias y traza de inferencia").pack(anchor="w", padx=12, pady=(6, 0))
-        self.detail = tk.Text(self, height=14, wrap="word")
-        self.detail.pack(fill="both", expand=True, padx=12, pady=(2, 12))
+        details = ttk.Frame(panes, style="Panel.TFrame", padding=14)
+        panes.add(details, weight=2)
+        ttk.Label(details, text="Detalle del documento", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(details, text="Datos extraídos, evidencias y traza de inferencia",
+                  style="Hint.TLabel").pack(anchor="w", pady=(3, 10))
+        detail_frame = ttk.Frame(details, style="Panel.TFrame")
+        detail_frame.pack(fill="both", expand=True)
+        self.detail = tk.Text(detail_frame, height=9, wrap="word", font=(family, 10),
+                              background=COLORS["surface"], foreground=COLORS["text"],
+                              relief="flat", borderwidth=0, padx=16, pady=12,
+                              highlightthickness=1, highlightbackground=COLORS["border"],
+                              highlightcolor=COLORS["hover"], spacing1=3, spacing3=4)
+        self.detail.pack(side="left", fill="both", expand=True)
+        detail_scroll = ttk.Scrollbar(detail_frame, orient="vertical", command=self.detail.yview)
+        detail_scroll.pack(side="right", fill="y")
+        self.detail.configure(yscrollcommand=detail_scroll.set)
+        self.detail.tag_configure("title", font=(family, 12, "bold"), spacing3=12)
+        self.detail.tag_configure("section", font=(family, 11, "bold"), foreground=COLORS["text"],
+                                  spacing1=14, spacing3=8)
+        self.detail.tag_configure("label", foreground=COLORS["muted"])
+        self.detail.tag_configure("trace", foreground=COLORS["muted"], lmargin1=8, lmargin2=20)
+        self.detail.tag_configure("ocr", font="TkFixedFont")
+        for state in ("success", "warning", "error"):
+            self.detail.tag_configure(state, foreground=COLORS[state])
         self.results = {}
         self.pending = {}
         self.load_history()
+        self.show_selected()
 
     def load(self):
         paths = filedialog.askopenfilenames(title="Agregar documentos PDF, JPG o PNG",
@@ -779,6 +828,8 @@ class DocuClassApp(tk.Tk):
             iid = self.table.insert("", "0", values=(source.name, "—", "—", "Pendiente de análisis", "—", "—", "—", "—"))
             self.pending[iid] = source
             added += 1
+        for index, iid in enumerate(self.table.get_children()):
+            self.table.item(iid, tags=row_tags(self.results.get(iid), index))
         self.analyze_button.configure(state="normal" if self.pending else "disabled")
         self.msg.set(f"{len(self.pending)} documento(s) pendientes de análisis")
         if added:
@@ -824,7 +875,8 @@ class DocuClassApp(tk.Tk):
         duplicate_label = f"{duplicate[2]} ({duplicate[1]:.2f}) / {duplicate_status}" if duplicate else "Sin alerta"
         self.table.item(iid, values=(item["display_name"], item["document_type"] or "Sin identificar",
             item.get("corrected_category") or item["category"], item["status"], item["association"]["estado"],
-            item["review_status"], f"{item['confidence']:.1f}%" if item["confidence"] is not None else "No disponible", duplicate_label))
+            item["review_status"], f"{item['confidence']:.1f}%" if item["confidence"] is not None else "No disponible", duplicate_label),
+            tags=row_tags(item, self.table.index(iid)))
         self.show_selected()
 
     def confirm_result(self):
@@ -898,10 +950,12 @@ class DocuClassApp(tk.Tk):
         dialog.title("Corregir clasificación")
         dialog.transient(self)
         dialog.resizable(False, False)
-        ttk.Label(dialog, text="Selecciona la clasificación correcta:").pack(anchor="w", padx=16, pady=(16, 8))
+        ttk.Label(dialog, text="Clasificación del documento",
+                  style="DialogTitle.TLabel").pack(anchor="w", padx=24, pady=(24, 8))
+        ttk.Label(dialog, text="Selecciona la clasificación correcta:", style="Muted.TLabel").pack(anchor="w", padx=24, pady=(0, 8))
         choice = tk.StringVar()
         picker = ttk.Combobox(dialog, textvariable=choice, values=choices, state="readonly", width=42)
-        picker.pack(padx=16, pady=(0, 16))
+        picker.pack(padx=24, pady=(0, 20))
         current = item.get("corrected_category") or item["category"]
         if current in choices:
             picker.set(current)
@@ -915,6 +969,7 @@ class DocuClassApp(tk.Tk):
         buttons = ttk.Frame(dialog)
         buttons.pack(pady=(0, 16))
         accept_button = ttk.Button(buttons, text="Aceptar", command=accept,
+                                   style="Primary.TButton",
                                    state="normal" if current in choices else "disabled")
         accept_button.pack(side="left", padx=6)
         ttk.Button(buttons, text="Cancelar", command=dialog.destroy).pack(side="left", padx=6)
@@ -1034,9 +1089,13 @@ class DocuClassApp(tk.Tk):
         if selected_id in self.pending:
             self.detail.delete("1.0", "end")
             self.detail.insert("1.0", f"Archivo: {self.pending[selected_id].name}\nEstado: pendiente de análisis. Pulsa «Analizar pendientes» para obtener el resultado.")
+            self.detail.tag_add("title", "1.0", "1.end")
+            self.detail.tag_add("warning", "2.0", "2.end")
             return
         if not item:
             self.detail.delete("1.0", "end")
+            self.detail.insert("1.0", "Selecciona un documento", "title")
+            self.detail.insert("end", "\nAgrega archivos PDF, JPG o PNG y analiza los pendientes para revisar sus resultados.", "trace")
             return
         fields = item.get("corrected_fields") or item["fields"]
         identifiers = ", ".join(fields.get("identificadores_candidatos", [])) or "No detectado"
@@ -1068,7 +1127,30 @@ class DocuClassApp(tk.Tk):
                     parts.append(f"• {field}: {match['value']} — página {match['page']}, caja {match['box']}; línea: {match['text']}")
         parts.extend(["", "Texto OCR:", item["text"][:12000]])
         self.detail.delete("1.0", "end")
-        self.detail.insert("1.0", "\n".join(parts))
+        # Conserva el texto original; las etiquetas sólo cambian su presentación.
+        section = "summary"
+        headings = {"Por qué y cómo se obtuvo este resultado:",
+                    "Evidencia posicional OCR (x, y, ancho, alto en píxeles):", "Texto OCR:"}
+        for index, part in enumerate(parts):
+            start = self.detail.index("end-1c")
+            tag = ""
+            if section == "ocr":
+                tag = "ocr"
+            elif part in headings:
+                tag = "section"
+                section = "ocr" if part == "Texto OCR:" else "trace"
+            elif index == 0:
+                tag = "title"
+            elif section == "trace":
+                tag = "trace"
+            self.detail.insert("end", part, tag)
+            if section == "summary" and index > 0 and ":" in part:
+                self.detail.tag_add("label", start, f"{start}+{part.index(':') + 1}c")
+                if part.startswith(("Estado:", "Revisión:")):
+                    state = "error" if item.get("error") else "success" if item["review_status"] == "Confirmado" else "warning"
+                    self.detail.tag_add(state, f"{start}+{part.index(':') + 1}c", "end-1c")
+            if index < len(parts) - 1:
+                self.detail.insert("end", "\n")
 
     def load_history(self):
         self.table.delete(*self.table.get_children())
@@ -1113,7 +1195,8 @@ class DocuClassApp(tk.Tk):
                                if duplicate else "Sin alerta")
             iid = self.table.insert("", "end", values=(filename, document_type or "Sin identificar",
                 corrected_category or category or "Sin clasificar", status or "Revisión", association.get("estado", "No evaluada"),
-                review_status or "Pendiente", f"{confidence:.1f}%" if confidence is not None else "No disponible", duplicate_label))
+                review_status or "Pendiente", f"{confidence:.1f}%" if confidence is not None else "No disponible", duplicate_label),
+                tags=row_tags(result, len(self.results)))
             self.results[iid] = result
 
 if __name__ == "__main__":
